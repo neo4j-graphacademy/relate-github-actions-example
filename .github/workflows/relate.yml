@@ -1,0 +1,95 @@
+name: relate
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  # The smallest useful thing: one binary, a seed file, a query, an assertion.
+  # No server and no client library -- `relate query` opens the store directly.
+  cli:
+    name: Seed and query with the CLI
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+
+      - name: Install relate
+        run: |
+          curl -sSfL https://relatedb.ai/install.sh | bash
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+
+      - name: Show the version
+        run: relate --version
+
+      - name: Seed the database
+        run: relate query --database ./db < seed.cypher
+
+      - name: Run a query
+        run: relate query --database ./db --mode table < query.cypher
+
+      - name: Assert the result
+        run: |
+          relate query --database ./db --json \
+            "MATCH (p:Person)-[:WORKS_ON]->(x:Project {name: 'relate'}) RETURN p.name AS person ORDER BY person" \
+            > result.json
+          cat result.json
+          jq -e '[.data[].person] == ["Ada","Grace"]' result.json
+
+      - name: Tear down
+        if: always()
+        run: rm -rf ./db
+
+  # The integration-test shape: serve the store, point a real Neo4j driver at
+  # it over Bolt, then stop the server whether the tests passed or not.
+  integration:
+    name: Integration tests over Bolt
+    runs-on: ubuntu-latest
+    env:
+      HTTP_PORT: "7474"
+      BOLT_PORT: "7687"
+      AUTH: "neo4j:testpassword"
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v6
+        with:
+          node-version: 22
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Install relate
+        run: |
+          curl -sSfL https://relatedb.ai/install.sh | bash
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+
+      - name: Seed the database
+        run: relate query --database ./db < seed.cypher
+
+      - name: Start relate serve
+        run: ./scripts/start-relate.sh
+
+      - name: Check the HTTP Query API answers
+        run: |
+          curl -fsS -u "$AUTH" -H 'Content-Type: application/json' \
+            -d '{"statement":"MATCH (n) RETURN count(n) AS nodes"}' \
+            "http://127.0.0.1:${HTTP_PORT}/db/neo4j/query/v2"
+
+      - name: Run the tests
+        run: npm test
+
+      - name: Stop relate serve
+        if: always()
+        run: ./scripts/stop-relate.sh
+
+      - name: Server log
+        if: always()
+        run: cat relate-serve.log || true
+
+      - name: Tear down
+        if: always()
+        run: rm -rf ./db

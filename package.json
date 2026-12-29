@@ -1,0 +1,11 @@
+{
+  "name": "relate-ci-example",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test"
+  },
+  "dependencies": {
+    "neo4j-driver": "^5.28.1"
+  }
+}
